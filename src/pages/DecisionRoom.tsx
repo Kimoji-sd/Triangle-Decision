@@ -1,8 +1,10 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { AnimatePresence } from 'framer-motion';
 import { FiHome, FiLoader } from 'react-icons/fi';
 import AgentAvatar from '../components/AgentAvatar';
 import ChatBubble from '../components/ChatBubble';
 import TypingEffect from '../components/TypingEffect';
+import TypingIndicator from '../components/TypingIndicator';
 import PauseControl from '../components/PauseControl';
 import RoundSeparator from '../components/RoundSeparator';
 import VoteAnimation from '../components/VoteAnimation';
@@ -48,12 +50,17 @@ const DecisionRoom = () => {
   const [showVoteAnim, setShowVoteAnim] = useState(false);
   const [activeAgent, setActiveAgent] = useState<string | null>(null);
   const [isInterjecting, setIsInterjecting] = useState(false);
+  const [playbackStage, setPlaybackStage] = useState<
+    'indicator' | 'typing' | null
+  >(null);
+  const [pendingMsg, setPendingMsg] = useState<Message | null>(null);
 
   const chatRef = useRef<HTMLDivElement>(null);
   const msgIndexRef = useRef(0);
   const roundIndexRef = useRef(0);
   const allRoundsRef = useRef(allRounds);
   const optionsRef = useRef(options);
+  const indicatorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     allRoundsRef.current = allRounds;
@@ -71,7 +78,39 @@ const DecisionRoom = () => {
 
   useEffect(() => {
     scrollToBottom();
-  }, [displayedMessages, currentTypingMsg, phase, scrollToBottom]);
+  }, [displayedMessages, currentTypingMsg, playbackStage, phase, scrollToBottom]);
+
+  useEffect(() => {
+    return () => {
+      if (indicatorTimerRef.current) clearTimeout(indicatorTimerRef.current);
+    };
+  }, []);
+
+  const clearIndicatorTimer = () => {
+    if (indicatorTimerRef.current) {
+      clearTimeout(indicatorTimerRef.current);
+      indicatorTimerRef.current = null;
+    }
+  };
+
+  const startTypingMessage = (msg: Message) => {
+    setPlaybackStage('typing');
+    setCurrentTypingMsg(msg);
+  };
+
+  const showAgentMessage = (msg: Message) => {
+    setPendingMsg(msg);
+    setActiveAgent(msg.agent);
+    setCurrentTypingMsg(null);
+    setPlaybackStage('indicator');
+
+    clearIndicatorTimer();
+    indicatorTimerRef.current = setTimeout(() => {
+      startTypingMessage(msg);
+      setPendingMsg(null);
+      indicatorTimerRef.current = null;
+    }, 650);
+  };
 
   const handleSaveModelConfig = (config: ModelConfig) => {
     setModelConfig(config);
@@ -91,16 +130,17 @@ const DecisionRoom = () => {
       msgIndexRef.current = 0;
       setCurrentRound(roundIdx + 1);
       setCurrentTypingMsg(null);
+      setPlaybackStage(null);
+      setPendingMsg(null);
       setActiveAgent(null);
       setPhase('paused');
       return;
     }
 
     const msg = round.messages[msgIdx];
-    setActiveAgent(msg.agent);
-    setCurrentTypingMsg(msg);
     roundIndexRef.current = roundIdx;
     msgIndexRef.current = msgIdx;
+    showAgentMessage(msg);
   };
 
   const startDiscussion = async () => {
@@ -135,6 +175,7 @@ const DecisionRoom = () => {
       setVote(voteResult);
       setDisplayedMessages([]);
       setCurrentTypingMsg(null);
+      setPlaybackStage(null);
       setCurrentRound(1);
       setShowVoteAnim(false);
       setIsInterjecting(false);
@@ -153,6 +194,7 @@ const DecisionRoom = () => {
 
     setDisplayedMessages((prev) => [...prev, currentTypingMsg]);
     setCurrentTypingMsg(null);
+    setPlaybackStage(null);
     setActiveAgent(null);
 
     const nextMsgIdx = msgIndexRef.current + 1;
@@ -245,6 +287,7 @@ const DecisionRoom = () => {
   };
 
   const handleRestart = () => {
+    clearIndicatorTimer();
     setPhase('idle');
     setQuestion('');
     setOptions([]);
@@ -258,6 +301,8 @@ const DecisionRoom = () => {
     setUserInput('');
     setInterjectInput('');
     setIsInterjecting(false);
+    setPlaybackStage(null);
+    setPendingMsg(null);
     setErrorMsg('');
     setLoadingText('');
   };
@@ -402,13 +447,24 @@ const DecisionRoom = () => {
                   agent={
                     msg.agent !== 'user' ? agents[msg.agent] : undefined
                   }
+                  animateEntrance={msg.agent === 'user'}
                 />
               ))}
             </div>
           ))}
 
-          {currentTypingMsg && phase === 'discussing' && (
+          <AnimatePresence mode="wait">
+            {playbackStage === 'indicator' && pendingMsg && pendingMsg.agent !== 'user' && (
+              <TypingIndicator
+                key={`indicator-${pendingMsg.id}`}
+                agent={agents[pendingMsg.agent]}
+              />
+            )}
+          </AnimatePresence>
+
+          {currentTypingMsg && playbackStage === 'typing' && phase === 'discussing' && (
             <ChatBubble
+              key={currentTypingMsg.id}
               message={currentTypingMsg}
               agent={
                 currentTypingMsg.agent !== 'user'
@@ -416,6 +472,7 @@ const DecisionRoom = () => {
                   : undefined
               }
               isTyping
+              animateEntrance
               typingContent={
                 <TypingEffect
                   text={currentTypingMsg.text}
