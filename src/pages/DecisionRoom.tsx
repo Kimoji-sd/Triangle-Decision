@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { AnimatePresence } from 'framer-motion';
-import { FiHome, FiLoader } from 'react-icons/fi';
+import { FiHome } from 'react-icons/fi';
+import ArguingAnimation from '../components/ArguingAnimation';
 import AgentAvatar from '../components/AgentAvatar';
 import ChatBubble from '../components/ChatBubble';
 import TypingEffect from '../components/TypingEffect';
@@ -404,7 +405,11 @@ const DecisionRoom = () => {
         {/* 聊天区域 */}
         <div
           ref={chatRef}
-          className="bg-white rounded-2xl shadow-md border border-gray-100 p-4 sm:p-6 min-h-[420px] max-h-[60vh] overflow-y-auto"
+          className={`bg-white rounded-2xl shadow-md border border-gray-100 p-4 sm:p-6 min-h-[420px] max-h-[60vh] ${
+            phase === 'loading'
+              ? 'overflow-hidden flex flex-col'
+              : 'overflow-y-auto'
+          }`}
         >
           {phase === 'idle' && displayedMessages.length === 0 && (
             <div className="flex flex-col items-center justify-center h-full py-16 text-center">
@@ -425,17 +430,19 @@ const DecisionRoom = () => {
             </div>
           )}
 
-          {phase === 'loading' && (
-            <div className="flex flex-col items-center justify-center py-20 text-center animate-fade-in">
-              <FiLoader className="text-3xl text-owl-500 animate-spin mb-4" />
-              <p className="text-sm text-gray-600">{loadingText}</p>
-              {isModelReady(modelConfig) && (
-                <p className="text-xs text-gray-400 mt-2">
-                  使用 {modelConfig.modelName} 生成中，请稍候…
-                </p>
-              )}
-            </div>
-          )}
+          <AnimatePresence>
+            {phase === 'loading' && (
+              <ArguingAnimation
+                key="arguing"
+                hint={loadingText || '他们正在激烈讨论中...'}
+                subHint={
+                  isModelReady(modelConfig)
+                    ? `使用 ${modelConfig.modelName} 生成中，请稍候…`
+                    : undefined
+                }
+              />
+            )}
+          </AnimatePresence>
 
           {roundNumbers.map((roundNum, idx) => (
             <div key={roundNum}>
