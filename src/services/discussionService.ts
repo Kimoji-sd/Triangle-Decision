@@ -15,11 +15,56 @@ import {
 
 const AGENT_ORDER: AgentType[] = ['owl', 'rabbit', 'hedgehog'];
 
+export const CONTINUE_GUIDANCE =
+  '【用户反馈】用户对目前的讨论还不太满意，希望继续深入讨论、多看一些观点。请三位伙伴在已有讨论基础上进一步回应，补充不同角度、追问关键信息，或回应用户可能的疑虑。';
+
+export type RoundGuidance =
+  | { type: 'continue' }
+  | { type: 'interject'; text: string };
+
 function nowTime(): string {
   return new Date().toLocaleTimeString('zh-CN', {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+function agentName(agent: AgentType | 'user'): string {
+  if (agent === 'owl') return '奥利';
+  if (agent === 'rabbit') return '米菲';
+  if (agent === 'hedgehog') return '刺刺';
+  return '用户';
+}
+
+export function buildSessionContext(
+  rounds: DiscussionRound[],
+  userMessages: Message[] = []
+): string {
+  const roundNums = new Set([
+    ...rounds.map((r) => r.round),
+    ...userMessages.map((m) => m.round),
+  ]);
+
+  const lines: string[] = [];
+  [...roundNums]
+    .sort((a, b) => a - b)
+    .forEach((roundNum) => {
+      const round = rounds.find((r) => r.round === roundNum);
+      round?.messages.forEach((msg) => {
+        lines.push(`${agentName(msg.agent)}：${msg.text}`);
+      });
+      userMessages
+        .filter((m) => m.round === roundNum)
+        .forEach((msg) => {
+          lines.push(`用户：${msg.text}`);
+        });
+    });
+
+  return lines.join('\n');
+}
+
+function appendContinueGuidance(context: string): string {
+  return context ? `${context}\n${CONTINUE_GUIDANCE}` : CONTINUE_GUIDANCE;
 }
 
 function extractOptionsMock(question: string, mode: DecisionMode): string[] {
@@ -35,30 +80,6 @@ function extractOptionsMock(question: string, mode: DecisionMode): string[] {
   }
   if (mode === 'daily') return ['选项 A', '选项 B'];
   return ['勇敢尝试', '稳妥保守'];
-}
-
-function buildContext(
-  previousRounds: DiscussionRound[],
-  userMessages: Message[] = []
-): string {
-  const lines: string[] = [];
-  previousRounds.forEach((round) => {
-    round.messages.forEach((msg) => {
-      const name =
-        msg.agent === 'owl'
-          ? '奥利'
-          : msg.agent === 'rabbit'
-            ? '米菲'
-            : msg.agent === 'hedgehog'
-              ? '刺刺'
-              : '用户';
-      lines.push(`${name}：${msg.text}`);
-    });
-  });
-  userMessages.forEach((msg) => {
-    lines.push(`用户：${msg.text}`);
-  });
-  return lines.join('\n');
 }
 
 type TemplateFn = (
@@ -115,28 +136,30 @@ function getMockAgentText(
   round: number,
   mode: DecisionMode,
   options: string[],
-  userInterjection?: string
+  guidance?: RoundGuidance
 ): string {
   const templates = roundTemplates[mode][agent];
   const idx = Math.min(round - 1, templates.length - 1);
   let text = templates[idx](question, round, options);
-  if (userInterjection && round > 1) {
-    text += ` 另外，你刚才说「${userInterjection}」，这点也很重要。`;
+
+  if (guidance?.type === 'interject') {
+    text += ` 另外，你刚才说「${guidance.text}」，这点也很重要。`;
+  } else if (guidance?.type === 'continue' && round > 1) {
+    text += ' 既然你还想多听几句，我再把这一点说透一些。';
   }
+
   return text;
 }
 
-async function generateRound(
+async function generateRoundMessages(
   config: ModelConfig | null,
   question: string,
   mode: DecisionMode,
   round: number,
   options: string[],
-  previousRounds: DiscussionRound[],
-  userInterjection?: string
+  context: string,
+  guidance?: RoundGuidance
 ): Promise<Message[]> {
-  const context = buildContext(previousRounds);
-
   if (config && isModelReady(config)) {
     const texts = await Promise.all(
       AGENT_ORDER.map((agent) =>
@@ -147,9 +170,7 @@ async function generateRound(
           mode,
           round,
           options,
-          userInterjection
-            ? `${context}\n用户插话：${userInterjection}`
-            : context
+          context
         )
       )
     );
@@ -165,49 +186,50 @@ async function generateRound(
   return AGENT_ORDER.map((agent, i) => ({
     id: `${round}-${agent}-${Date.now()}-${i}`,
     agent,
-    text: getMockAgentText(
-      agent,
-      question,
-      round,
-      mode,
-      options,
-      userInterjection
-    ),
+    text: getMockAgentText(agent, question, round, mode, options, guidance),
     timestamp: nowTime(),
     round,
   }));
 }
 
-export async function generateDiscussion(
+export async function extractDiscussionOptions(
   question: string,
   mode: DecisionMode,
-  totalRounds: number,
-  config: ModelConfig | null,
-  userInterjection?: string,
-  startRound = 1
-): Promise<{ rounds: DiscussionRound[]; options: string[] }> {
-  let options: string[];
+  config: ModelConfig | null
+): Promise<string[]> {
   if (config && isModelReady(config)) {
-    options = await extractOptionsFromLLM(config, question, mode);
-  } else {
-    options = extractOptionsMock(question, mode);
+    return extractOptionsFromLLM(config, question, mode);
   }
+  return extractOptionsMock(question, mode);
+}
 
-  const rounds: DiscussionRound[] = [];
-  for (let r = startRound; r < startRound + totalRounds; r++) {
-    const messages = await generateRound(
-      config,
-      question,
-      mode,
-      r,
-      options,
-      rounds,
-      userInterjection && r === startRound ? userInterjection : undefined
-    );
-    rounds.push({ round: r, messages });
-  }
+export async function generateSingleRound(
+  question: string,
+  mode: DecisionMode,
+  config: ModelConfig | null,
+  options: string[],
+  previousRounds: DiscussionRound[],
+  userMessages: Message[] = [],
+  guidance?: RoundGuidance
+): Promise<DiscussionRound> {
+  const round = previousRounds.length + 1;
+  const baseContext = buildSessionContext(previousRounds, userMessages);
+  const context =
+    guidance?.type === 'continue'
+      ? appendContinueGuidance(baseContext)
+      : baseContext;
 
-  return { rounds, options };
+  const messages = await generateRoundMessages(
+    config,
+    question,
+    mode,
+    round,
+    options,
+    context,
+    guidance
+  );
+
+  return { round, messages };
 }
 
 function buildVoteSummary(
@@ -229,11 +251,19 @@ function buildVoteSummary(
     .filter(([, c]) => c === maxCount)
     .map(([k]) => k);
 
+  const pickFinal = () => {
+    if (winners.length === 1) return winners[0];
+    for (const agent of AGENT_ORDER) {
+      const agentVote = validVotes.find((v) => v.agent === agent)?.vote;
+      if (agentVote && winners.includes(agentVote)) return agentVote;
+    }
+    return winners[0];
+  };
+
   return {
     results: validVotes,
-    final: winners.length === 1 ? winners[0] : '',
+    final: pickFinal(),
     count,
-    isTie: winners.length > 1,
   };
 }
 
@@ -242,9 +272,10 @@ export async function generateVote(
   mode: DecisionMode,
   options: string[],
   allRounds: DiscussionRound[],
-  config: ModelConfig | null
+  config: ModelConfig | null,
+  userMessages: Message[] = []
 ): Promise<VoteSummary> {
-  const context = buildContext(allRounds);
+  const context = buildSessionContext(allRounds, userMessages);
 
   if (config && isModelReady(config)) {
     try {

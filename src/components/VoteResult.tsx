@@ -6,47 +6,10 @@ import { agents } from '../data/mockData';
 interface VoteResultProps {
   vote: VoteSummary;
   question: string;
-  onTiebreak: (choice: string) => void;
   onRestart: () => void;
 }
 
-const VoteResult = ({
-  vote,
-  question,
-  onTiebreak,
-  onRestart,
-}: VoteResultProps) => {
-  const allOptions = Object.keys(vote.count);
-
-  if (vote.isTie) {
-    return (
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="my-6 p-6 bg-yellow-50 border-2 border-yellow-300 rounded-2xl"
-      >
-        <div className="text-center mb-4">
-          <span className="text-3xl">⚖️</span>
-          <h3 className="text-lg font-bold text-yellow-800 mt-2">平票！</h3>
-          <p className="text-sm text-yellow-700 mt-1">
-            三位伙伴意见分歧，现在轮到你投出决定性的一票
-          </p>
-        </div>
-        <div className="flex flex-wrap justify-center gap-3">
-          {allOptions.map((opt) => (
-            <button
-              key={opt}
-              onClick={() => onTiebreak(opt)}
-              className="px-6 py-3 bg-yellow-500 text-white rounded-xl hover:bg-yellow-600 transition-colors font-medium shadow-md"
-            >
-              我选：{opt}
-            </button>
-          ))}
-        </div>
-      </motion.div>
-    );
-  }
-
+const VoteResult = ({ vote, question, onRestart }: VoteResultProps) => {
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}

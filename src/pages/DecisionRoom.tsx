@@ -13,9 +13,9 @@ import VoteResult from '../components/VoteResult';
 import ModelConfigPanel from '../components/ModelConfigPanel';
 import { agents } from '../data/mockData';
 import {
-  generateDiscussion,
+  extractDiscussionOptions,
+  generateSingleRound,
   generateVote,
-  getRoundCount,
 } from '../services/discussionService';
 import {
   loadModelConfig,
@@ -45,7 +45,6 @@ const DecisionRoom = () => {
   const [displayedMessages, setDisplayedMessages] = useState<Message[]>([]);
   const [currentTypingMsg, setCurrentTypingMsg] = useState<Message | null>(null);
   const [currentRound, setCurrentRound] = useState(0);
-  const [totalRounds, setTotalRounds] = useState(2);
   const [allRounds, setAllRounds] = useState<DiscussionRound[]>([]);
   const [vote, setVote] = useState<VoteSummary | null>(null);
   const [showVoteAnim, setShowVoteAnim] = useState(false);
@@ -144,11 +143,15 @@ const DecisionRoom = () => {
     showAgentMessage(msg);
   };
 
+  const getUserMessages = (extra?: Message) => {
+    const msgs = displayedMessages.filter((m) => m.agent === 'user');
+    return extra ? [...msgs, extra] : msgs;
+  };
+
   const startDiscussion = async () => {
     const q = userInput.trim();
     if (!q) return;
 
-    const rounds = getRoundCount(mode);
     setErrorMsg('');
     setLoadingText(
       isModelReady(modelConfig)
@@ -159,21 +162,24 @@ const DecisionRoom = () => {
     setUserInput('');
 
     try {
-      const { rounds: discussion, options: extractedOptions } =
-        await generateDiscussion(q, mode, rounds, modelConfig);
-      const voteResult = await generateVote(
+      const extractedOptions = await extractDiscussionOptions(
         q,
         mode,
-        extractedOptions,
-        discussion,
         modelConfig
+      );
+      const firstRound = await generateSingleRound(
+        q,
+        mode,
+        modelConfig,
+        extractedOptions,
+        [],
+        []
       );
 
       setQuestion(q);
       setOptions(extractedOptions);
-      setTotalRounds(rounds);
-      setAllRounds(discussion);
-      setVote(voteResult);
+      setAllRounds([firstRound]);
+      setVote(null);
       setDisplayedMessages([]);
       setCurrentTypingMsg(null);
       setPlaybackStage(null);
@@ -183,7 +189,7 @@ const DecisionRoom = () => {
       msgIndexRef.current = 0;
       roundIndexRef.current = 0;
       setPhase('discussing');
-      playNextMessage(discussion, 0, 0);
+      playNextMessage([firstRound], 0, 0);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '生成讨论失败');
       setPhase('idle');
@@ -206,15 +212,31 @@ const DecisionRoom = () => {
     }, 400);
   }, [currentTypingMsg]);
 
-  const handleContinue = () => {
-    if (currentRound >= totalRounds) {
-      setPhase('voting');
-      setShowVoteAnim(true);
-      return;
-    }
+  const handleContinue = async () => {
+    setErrorMsg('');
+    setLoadingText('伙伴们继续讨论中…');
+    setPhase('loading');
 
-    setPhase('discussing');
-    playNextMessage(allRounds, roundIndexRef.current + 1, 0);
+    try {
+      const newRound = await generateSingleRound(
+        question,
+        mode,
+        modelConfig,
+        options,
+        allRounds,
+        getUserMessages(),
+        { type: 'continue' }
+      );
+      const nextRounds = [...allRounds, newRound];
+      setAllRounds(nextRounds);
+      roundIndexRef.current = nextRounds.length - 1;
+      msgIndexRef.current = 0;
+      setPhase('discussing');
+      playNextMessage(nextRounds, nextRounds.length - 1, 0);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '继续讨论失败');
+      setPhase('paused');
+    }
   };
 
   const handleInterject = () => {
@@ -236,56 +258,61 @@ const DecisionRoom = () => {
       round: currentRound,
     };
     setDisplayedMessages((prev) => [...prev, userMsg]);
-
-    const remainingRounds = totalRounds - currentRound;
     setInterjectInput('');
     setIsInterjecting(false);
-
-    if (remainingRounds <= 0) {
-      setPhase('discussing');
-      return;
-    }
-
+    setErrorMsg('');
     setLoadingText('伙伴们正在回应你的插话…');
     setPhase('loading');
 
     try {
-      const { rounds: newRounds } = await generateDiscussion(
+      const newRound = await generateSingleRound(
         question,
         mode,
-        remainingRounds,
         modelConfig,
-        text,
-        currentRound + 1
+        options,
+        allRounds,
+        getUserMessages(userMsg),
+        { type: 'interject', text }
       );
-
-      const nextRounds = [
-        ...allRounds.slice(0, currentRound),
-        ...newRounds,
-      ];
+      const nextRounds = [...allRounds, newRound];
       setAllRounds(nextRounds);
+      roundIndexRef.current = nextRounds.length - 1;
+      msgIndexRef.current = 0;
       setPhase('discussing');
-      playNextMessage(nextRounds, roundIndexRef.current + 1, 0);
+      playNextMessage(nextRounds, nextRounds.length - 1, 0);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '插话处理失败');
       setPhase('paused');
     }
   };
 
-  const handleVoteAnimComplete = () => {
-    setShowVoteAnim(false);
-    if (vote?.isTie) {
-      setPhase('tiebreak');
-    } else {
-      setPhase('result');
+  const handleGenerateVote = async () => {
+    setErrorMsg('');
+    setLoadingText('正在汇总投票结果…');
+    setPhase('loading');
+
+    try {
+      const voteResult = await generateVote(
+        question,
+        mode,
+        options,
+        allRounds,
+        modelConfig,
+        getUserMessages()
+      );
+      setVote(voteResult);
+      setShowVoteAnim(true);
+      setPhase('voting');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '生成投票失败');
+      setPhase('paused');
     }
   };
 
-  const handleTiebreak = (choice: string) => {
-    if (!vote) return;
-    setVote({ ...vote, final: choice, isTie: false });
+  const handleVoteAnimComplete = useCallback(() => {
+    setShowVoteAnim(false);
     setPhase('result');
-  };
+  }, []);
 
   const handleRestart = () => {
     clearIndicatorTimer();
@@ -295,7 +322,6 @@ const DecisionRoom = () => {
     setDisplayedMessages([]);
     setCurrentTypingMsg(null);
     setCurrentRound(0);
-    setTotalRounds(getRoundCount(mode));
     setAllRounds([]);
     setVote(null);
     setShowVoteAnim(false);
@@ -310,10 +336,8 @@ const DecisionRoom = () => {
 
   const isDiscussing =
     phase === 'discussing' || phase === 'paused' || phase === 'loading';
-  const isLastRound = currentRound >= totalRounds;
   const showHomeButton =
     phase === 'result' ||
-    phase === 'tiebreak' ||
     phase === 'voting' ||
     phase === 'paused' ||
     phase === 'discussing';
@@ -494,7 +518,7 @@ const DecisionRoom = () => {
             <PauseControl
               onInterject={handleInterject}
               onContinue={handleContinue}
-              isLastRound={isLastRound}
+              onGenerateVote={handleGenerateVote}
             />
           )}
 
@@ -527,16 +551,13 @@ const DecisionRoom = () => {
             <VoteAnimation vote={vote} onComplete={handleVoteAnimComplete} />
           )}
 
-          {(phase === 'result' || phase === 'tiebreak') &&
-            vote &&
-            !showVoteAnim && (
-              <VoteResult
-                vote={vote}
-                question={question}
-                onTiebreak={handleTiebreak}
-                onRestart={handleRestart}
-              />
-            )}
+          {phase === 'result' && vote && !showVoteAnim && (
+            <VoteResult
+              vote={vote}
+              question={question}
+              onRestart={handleRestart}
+            />
+          )}
         </div>
 
         {/* 底部输入 */}

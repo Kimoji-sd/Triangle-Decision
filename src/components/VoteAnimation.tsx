@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { VoteSummary } from '../types';
 import { agents } from '../data/mockData';
@@ -15,9 +15,14 @@ const VoteAnimation = ({ vote, onComplete }: VoteAnimationProps) => {
   const [phase, setPhase] = useState<VotePhase>('spotlight');
   const [revealedCount, setRevealedCount] = useState(0);
   const [barProgress, setBarProgress] = useState<Record<string, number>>({});
+  const onCompleteRef = useRef(onComplete);
 
   const allOptions = Object.keys(vote.count);
   const maxVotes = Math.max(...Object.values(vote.count));
+
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
 
   useEffect(() => {
     if (phase === 'spotlight') {
@@ -33,23 +38,25 @@ const VoteAnimation = ({ vote, onComplete }: VoteAnimationProps) => {
       return () => clearTimeout(t);
     }
     if (phase === 'counting') {
+      const options = Object.keys(vote.count);
       const t = setTimeout(() => {
         setBarProgress(
           Object.fromEntries(
-            allOptions.map((opt) => [opt, (vote.count[opt] / maxVotes) * 100])
+            options.map((opt) => [opt, (vote.count[opt] / maxVotes) * 100])
           )
         );
       }, 100);
-      const t2 = setTimeout(() => {
-        setPhase('done');
-        onComplete();
-      }, 2000);
+      const t2 = setTimeout(() => setPhase('done'), 2100);
       return () => {
         clearTimeout(t);
         clearTimeout(t2);
       };
     }
-  }, [phase, revealedCount, vote, allOptions, maxVotes, onComplete]);
+    if (phase === 'done') {
+      const t = setTimeout(() => onCompleteRef.current(), 1500);
+      return () => clearTimeout(t);
+    }
+  }, [phase, revealedCount, vote, maxVotes]);
 
   return (
     <div className="my-6 p-6 bg-gradient-to-b from-indigo-50 to-purple-50 rounded-2xl border border-indigo-100 overflow-hidden relative">
@@ -129,6 +136,17 @@ const VoteAnimation = ({ vote, onComplete }: VoteAnimationProps) => {
                 </div>
               ))}
             </div>
+          )}
+
+          {phase === 'done' && (
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="mt-4 pt-4 border-t border-indigo-100 text-center"
+            >
+              <p className="text-sm font-medium text-indigo-600">讨论结论</p>
+              <p className="text-xl font-bold text-indigo-800 mt-1">{vote.final}</p>
+            </motion.div>
           )}
         </div>
       )}

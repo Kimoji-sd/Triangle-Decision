@@ -8,8 +8,7 @@ export type AppPhase =
   | 'discussing'
   | 'paused'
   | 'voting'
-  | 'result'
-  | 'tiebreak';
+  | 'result';
 
 export interface ModelConfig {
   apiBaseUrl: string;
@@ -53,7 +52,6 @@ export interface VoteSummary {
   results: VoteResult[];
   final: string;
   count: Record<string, number>;
-  isTie: boolean;
 }
 
 export interface DecisionSession {
